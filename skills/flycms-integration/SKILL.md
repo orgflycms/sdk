@@ -1,15 +1,16 @@
 ---
 name: flycms-integration
-description: Связать магазин на flycms с внешней системой плагином (SDK v0.5.0) — выгрузка заказов в CRM/1С/службу доставки через api.OnOrder, приём данных на открытых адресах /x/<плагин>/ (api.HandlePublic), запись каталога через api.Catalog(), исходящий HTTPS-клиент, TLS и корень Минцифры. Использовать для задач «выгружать заказы в CRM», «обмен с 1С», «вебхук», «синхронизировать остатки».
+description: Связать магазин на flycms с внешней системой плагином (SDK v0.6.0) — выгрузка заказов в CRM/1С/службу доставки через api.OnOrder, запись трек-номера через api.SetShipment, приём данных на открытых адресах /x/<плагин>/ (api.HandlePublic), запись каталога через api.Catalog(), исходящий HTTPS-клиент и встроенный в ядро корень Минцифры. Использовать для задач «выгружать заказы в CRM», «обмен с 1С», «вебхук», «синхронизировать остатки», «передать трек-номер».
 ---
 
 # flycms-integration — связь с внешней системой
 
 Сначала прочитайте скил `flycms-plugin` (каркас, песочница, `recover()` в
-горутинах, упаковка). Всё ниже — только то, что есть в `sdk.go` v0.5.0.
+горутинах, упаковка). Всё ниже — только то, что есть в `sdk.go` v0.6.0.
 Методы `OnOrder`, `HandlePublic`, `PublicURL`, `Catalog` появились в v0.4.0,
-`Mail`, `Setting`, `Log` — в v0.5.0: укажите минимальную версию магазина в
-README плагина.
+`Mail`, `Setting`, `Log` — в v0.5.0, `SetShipment`, `ErrNoShipment`, право
+`mail:send` и корень НУЦ Минцифры в клиенте HTTP — в v0.6.0: укажите минимальную
+версию магазина в README плагина.
 
 ## Выбор направления
 
@@ -19,7 +20,7 @@ README плагина.
 | внешняя система → магазин (вебхук, обмен 1С, фид) | `api.HandlePublic` |
 | внешняя система меняет каталог | `HandlePublic` + `api.Catalog()` |
 | периодическая выгрузка/опрос | фоновая горутина `go func(){…}()` со `time.Sleep` |
-| трек-номер обратно в заказ | **нет в контракте** — храните у себя в `api.DB()` |
+| трек-номер обратно в заказ | `api.SetShipment(ctx, orderID, track)` (нужен `orders:read`, v0.6.0) |
 
 ## Магазин → внешняя система: `api.OnOrder`
 
@@ -47,21 +48,84 @@ api.OnOrder(func(ctx context.Context, e *sdk.OrderEvent) error {
 - Истории нет: первая подписка начинается с текущих событий.
 - Укладывайтесь в 15 с; передавайте `ctx` в `http.NewRequestWithContext`.
   Долгую работу не делайте в обработчике — возвращайте ошибку, повтор придёт.
+- **Настройка пуста, ошибки нет** (адрес или секрет ещё не заполнили) — это
+  ещё не настроено, а не «выключено». Решите явно: вернуть ошибку, чтобы
+  событие не потерялось (ядро повторит его до 72 ч, но очередь плагина
+  встанет), или пропустить (`return nil`) и записать один раз в `api.Log`.
+  Молча пропускать нельзя: владелец не узнает, что выгрузка не работала.
 - В `e.Order`: контакты (`Customer`, `Phone`, `Email`), `Items`
   (`ProductExternal`, `OfferExternal` — внешние коды), `Fields` (смысл поля — из
   `Role`, коды полей у каждого магазина свои), `Delivery`, `Payment`. Деньги —
   в копейках у строк с `ParentID == 0`. Профиля покупателя в событии нет (он под
   `customers:read`).
 - Письмо, которое нужно доставить наверняка, шлите `api.Mail` из `OnOrder`:
-  ошибка повторит событие.
+  ошибка повторит событие. Для `api.Mail` с v0.6.0 нужно право `"mail:send"` в
+  `plugin.json` и согласие владельца (можно слать на любой один корректный
+  адрес).
+
+### Трек-номер обратно в заказ: `api.SetShipment` (v0.6.0)
+
+`api.SetShipment(ctx context.Context, orderID int64, track string) error` пишет
+номер отправления перевозчика в отгрузку заказа (виден владельцу, покупателю в
+кабинете, на «Спасибо» и в письмах).
+
+- Доступен только для заказов, чья отгрузка выбрана с обработчиком доставки
+  **этого же плагина** (`<плагин>/<код>`). Чужой заказ, доставка ядра и
+  отменённая отгрузка возвращают `sdk.ErrNoShipment`.
+- Нужны группа `orders:read` в `plugin.json`, включённая владельцем, и
+  действующая лицензия магазина; срок — до 10 с.
+- `track` — одна строка до 100 знаков (UTF-8), непустая, без переводов строки и
+  управляющих символов; вызов идемпотентен (повтор того же номера — без ошибки,
+  новый заменяет прежний); статус отгрузки плагин не меняет.
+- **Важно для `OnOrder`:** проверяйте `errors.Is(err, sdk.ErrNoShipment)` и **не**
+  возвращайте её из `OnOrder`, иначе событие будет повторяться 72 часа и запрёт
+  очередь; временные ошибки (лицензия, выключенное право, база) возвращайте для
+  повтора.
+
+Мини-связка: свой способ доставки регистрируется в `Init`, а трек пишется на
+`OrderCreated`, когда заказ оформлен именно с ним.
+
+```go
+func Init(api sdk.API) error {
+	api.RegisterDelivery("door", sdk.DeliveryHandler{
+		Title: "Акме: курьер",
+		Settings: []sdk.Field{
+			{Key: "rate", Label: "Тариф, коп.", Kind: "number", Required: true},
+		},
+		Quote: func(ctx context.Context, r *sdk.DeliveryRequest) (sdk.DeliveryQuote, error) {
+			rate, err := strconv.ParseInt(r.Settings["rate"], 10, 64)
+			if err != nil || rate <= 0 {
+				return sdk.DeliveryQuote{}, errors.New("тариф не задан") // способ скрыт, причина — в журнале
+			}
+			return sdk.DeliveryQuote{Price: rate, MinDays: 1, MaxDays: 3}, nil
+		},
+	})
+	api.OnOrder(func(ctx context.Context, e *sdk.OrderEvent) error {
+		if e.Kind != sdk.OrderCreated || e.Order.Delivery.Handler != api.Name()+"/door" {
+			return nil // не наш заказ или не тот вид — пропускаем
+		}
+		track := "ACME-" + strconv.FormatInt(e.Order.ID, 10)
+		err := api.SetShipment(ctx, e.Order.ID, track)
+		if errors.Is(err, sdk.ErrNoShipment) {
+			return nil // отгрузка уже не наша — повтор не поможет
+		}
+		return err // временная ошибка — ядро повторит событие
+	})
+	return nil
+}
+```
 
 ## Внешняя система → магазин: `api.HandlePublic`
 
-Адрес живёт под `/x/<плагин>/…` без входа в админку:
-`api.HandlePublic("POST /exchange", h)` → `https://shop.ru/x/studio.onec/exchange`.
-Показать владельцу полный адрес — `api.PublicURL("/exchange")` (зовите при
-показе страницы, не в `Init`; пока «Адрес магазина» не задан — только путь).
-Адрес — контракт: вписанный в 1С не меняйте.
+Адрес живёт под `/x/<плагин>/…` без входа в админку, где `<плагин>` — полное
+имя с точкой: `api.HandlePublic("POST /exchange", h)` →
+`https://shop.ru/x/studio.onec/exchange`; для `acme.crm_sync` это
+`/x/acme.crm_sync/exchange`, а не `/x/crm_sync/exchange`. Показать владельцу
+полный адрес — `api.PublicURL("/exchange")` (зовите при показе страницы, не в
+`Init`; пока «Адрес магазина» не задан — только путь). `RegisterSettings.Hint`
+статичен: домен в нём не появится — показывайте `PublicURL` на своей странице,
+а без страницы впишите путь `/x/<плагин>/…` в `Hint` и README. Адрес —
+контракт: вписанный в 1С не меняйте.
 
 **Вызывающего проверяет плагин** — ядро пускает всех. Логин/пароль или
 секрет вебхука — в `RegisterSettings` (`Kind: "password"`), читать через
@@ -75,19 +139,27 @@ api.OnOrder(func(ctx context.Context, e *sdk.OrderEvent) error {
 `application/json`, `application/xml`, `text/xml`, `text/csv`, `application/pdf`,
 картинки png/jpeg/gif/webp. HTML, JS, SVG — 500; перенаправлений нет.
 
+Вебхук с подписью тела (HMAC-SHA256, формат `sha256=<hex>`):
+
 ```go
 api.HandlePublic("POST /hook", func(w http.ResponseWriter, r *http.Request) {
-	secret, err := api.Setting(r.Context(), "secret")
+	secret, err := api.Setting(r.Context(), "webhook_secret")
 	if err != nil || secret == "" {
 		http.Error(w, "not configured", http.StatusServiceUnavailable)
 		return
 	}
-	got := r.Header.Get("X-Signature")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(secret)) != 1 {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if err != nil {
+		http.Error(w, "body", http.StatusBadRequest)
+		return
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Signature")), []byte(want)) != 1 {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	// разбор body, запись в api.Catalog() или свои таблицы
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"ok":true}`))
@@ -108,15 +180,23 @@ api.HandlePublic("POST /hook", func(w http.ResponseWriter, r *http.Request) {
 магазина. Методы: `Product`, `SaveProduct`, `SaveOffer`, `SetPrice`, `SetStock`.
 Внешний код (GUID 1С, id МойСклад) обязателен, до 200 знаков, не `id:…`; у
 предложения — уникальный во всём магазине (у 1С «товар#характеристика»).
+Отдельного чтения предложения нет: `SaveOffer` перезаписывает все его поля.
 Подробности и ограничения — `flycms-import`.
 
 ## Исходящие запросы, TLS, Минцифры
 
 Только урезанный клиент `net/http`: `http.Client{Timeout: …}`,
 `http.NewRequestWithContext(ctx, …)`. Нет `DefaultClient`, `Proxy`, `DialContext`,
-своего `RoundTripper`. Сервис за сертификатом НУЦ Минцифры (Т-Банк, часть
-российских API): корня нет в хранилище сервера. Положите PEM **строкой в
-коде** (файлов у плагина нет), затем:
+своего `RoundTripper`.
+
+- **Корень НУЦ Минцифры (с v0.6.0 вшит в ядро).** `http.Get`, `http.Client` без
+  своего `Transport` и `http.Transport` без `TLSClientConfig.RootCAs` проверяют
+  серверы по системным корням магазина **и** встроенному корню «Russian Trusted
+  Root CA» (до 27.02.2032): Т-Банк, госсервисы и российские банки работают без
+  вшивания PEM в плагин. Если задан свой `TLSClientConfig.RootCAs`, корень ядра
+  не добавляется.
+- **Поддержка магазинов старее v0.6.0 или свой корень:** положите PEM **строкой
+  в коде** (файлов у плагина нет), затем:
 
 ```go
 pool := x509.NewCertPool()
@@ -127,8 +207,9 @@ client := &http.Client{
 }
 ```
 
-Образец — `engine/testdata/plugins/flycms.tbank/cert.go` (в репозитории ядра).
-`InsecureSkipVerify` в `tls.Config` разрешён, но не используйте: он отключает проверку сертификата, модератор читает код. Клиентский
+PEM можно скачать с сайта НУЦ Минцифры и держать строкой в константе.
+`InsecureSkipVerify` в `tls.Config` разрешён, но не используйте: он отключает
+проверку сертификата, модератор читает код. Клиентский
 сертификат — `tls.X509KeyPair` из PEM в памяти. Нет `tls.LoadX509KeyPair`,
 `x509.SystemCertPool`, колбэков в `tls.Config`. Поля `Transport` задаются до
 первого запроса. Тело исходящего запроса читается в память целиком.
@@ -163,10 +244,11 @@ go func() {
 
 ## Чек-лист перед сдачей
 
-- [ ] `access` содержит ровно нужные группы (`orders:read`, `catalog:write`…).
+- [ ] `access` содержит ровно нужные группы (`orders:read`, `catalog:write`, `mail:send`…).
 - [ ] `OnOrder` идемпотентен, укладывается в 15 с, вид незнакомый — `return nil`.
+- [ ] При `api.SetShipment`: `errors.Is(err, sdk.ErrNoShipment)` не возвращается из `OnOrder`.
 - [ ] Каждый `HandlePublic` проверяет вызывающего; GET ничего не меняет.
-- [ ] Все исходящие запросы с `Timeout` и `ctx`; `InsecureSkipVerify` не используется.
+- [ ] Все исходящие запросы с `Timeout` и `ctx`; `InsecureSkipVerify` не используется; корень Минцифры вшивается только при поддержке `< v0.6.0`.
 - [ ] Каждая горутина — `defer recover()`.
 - [ ] README: к каким внешним сервисам ходит, минимальная версия магазина.
 - [ ] Прогнан `flycms-check`.

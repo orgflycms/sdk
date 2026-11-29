@@ -1,6 +1,6 @@
 ---
 name: flycms-plugin
-description: Написать плагин для магазина на flycms (Go, SDK v0.5.0) по описанию задачи — каркас по sdk/example, plugin.json и группы доступа, правила песочницы, горутины с recover, упаковка .tar.gz, проверка. Использовать, когда просят «доработать магазин flycms», «сделать плагин», «добавить в админку/корзину/заказы что-то своё».
+description: Написать плагин для магазина на flycms (Go, SDK v0.6.0) по описанию задачи — каркас по sdk/example, plugin.json и группы доступа (включая mail:send), правила песочницы, горутины с recover, упаковка .tar.gz, проверка. Использовать, когда просят «доработать магазин flycms», «сделать плагин», «добавить в админку/корзину/заказы что-то своё».
 ---
 
 # flycms-plugin — написать плагин
@@ -12,7 +12,7 @@ description: Написать плагин для магазина на flycms (
 Источник правды — `sdk.go` (контракт, комментарий к каждому методу) и
 `README.md` этого репозитория. Если нужного метода в `sdk.go` нет — его нет:
 не придумывайте, скажите об этом пользователю. Эти скилы написаны под
-**v0.5.0**; методы новее в них не описаны.
+**v0.6.0**; методы новее в них не описаны.
 
 ## Порядок работы
 
@@ -24,11 +24,16 @@ description: Написать плагин для магазина на flycms (
    `flycms-import` (каталог). Прочитайте его до кода.
 2. **Имя**: `<пространство>.<имя>`, например `studio.promo`. Пространство имён
    партнёр выбирает в кабинете на flycms.ru; для плагина «себе» спросите
-   пользователя, какой префикс брать. Папка называется полным именем, пакет
-   внутри — коротким (`package promo`). Имя после публикации не меняется.
+   пользователя, какой префикс брать. Обе части — строчные латинские буквы,
+   цифры и `_`: пространство 2–21 знак, имя 2–41
+   (`^[a-z][a-z0-9_]{1,20}\.[a-z][a-z0-9_]{1,40}$` — проверка установщика
+   маркетплейса в ядре). Папка называется полным именем, пакет — ровно коротким
+   именем после точки: `acme.crm_sync` → `package crm_sync`, `vendor.my_plugin`
+   → `package my_plugin` (подчёркивание допустимо). Имя после публикации не
+   меняется.
 3. **Каркас** — копия `example/` из этого репозитория: `example.go` (пункт меню
-   и страница) и `plugin.json`. Папку плагина кладите рядом с `example/`, чтобы
-   `go build ./...` видел `github.com/orgflycms/sdk`.
+   и страница) и `plugin.json`. Вне дерева SDK плагин — свой Go-модуль:
+   `go.mod` с `require` и `replace` на SDK — см. «Сборка вне SDK».
 4. **`plugin.json`** — `name` (полное), `title`, `description`, `version`
    (semver, `1.0.0`), необязательные `access` и `postgres`:
 
@@ -38,10 +43,13 @@ description: Написать плагин для магазина на flycms (
    ```
 
    Группы `access` — закрытый набор: `catalog:read`, `orders:read`,
-   `customers:read`, `catalog:write`. Незнакомая группа — ошибка загрузки.
-   Берите минимум: `api.OnOrder` требует `orders:read`, `api.Catalog()` —
-   `catalog:write`; без группы плагин не загрузится или метод вернёт ошибку.
-   Владелец включает права на странице плагина.
+   `customers:read`, `catalog:write`, `mail:send`. Незнакомая группа — ошибка
+   загрузки («неизвестное право»). Берите минимум: `api.OnOrder` и
+   `api.SetShipment` требуют `orders:read`, `api.Catalog()` — `catalog:write`,
+   `api.Mail()` — `mail:send`; без группы плагин не загрузится или метод вернёт
+   ошибку. Владелец переключает права на странице плагина; `catalog:write` и
+   `mail:send` не открывают SQL-таблиц и при установке папкой выключены до
+   согласия владельца.
 5. **Код** — выберите метод `sdk.API` под задачу (всё есть в `sdk.go`):
 
    | Задача | Метод |
@@ -50,18 +58,51 @@ description: Написать плагин для магазина на flycms (
    | свои настройки (ключ, адрес) | `RegisterSettings`, `Setting` |
    | скидка/пояснение в корзине | `OnCart` → `flycms-checkout` |
    | онлайн-оплата, счёт PDF | `RegisterPayment`, `PDF` → `flycms-checkout` |
-   | расчёт доставки | `RegisterDelivery` → `flycms-checkout` |
+   | расчёт доставки, трек-номер в отгрузку | `RegisterDelivery` (`NewBuyerError`), `SetShipment` (нужен `orders:read`) → `flycms-checkout` |
    | узнать о заказах (CRM, 1С) | `OnOrder` (нужен `orders:read`) → `flycms-integration` |
    | открытый адрес для внешних систем | `HandlePublic`, `PublicURL` → `flycms-integration` |
    | писать товары/цены/остатки | `Catalog()` (нужен `catalog:write`) → `flycms-import` |
    | свои таблицы, чтение данных магазина | `DB()` |
-   | письмо владельцу/покупателю | `Mail` |
+   | письмо на любой адрес (нужен `mail:send`) | `Mail` → `flycms-admin` |
    | строка в журнал плагина | `Log` |
    | платный плагин, проверка ключа | `License()` |
 
    Деньги — только `int64` копейки, для показа `api.Money(kopecks)`.
 6. **Проверка** — раздел «Проверить» ниже, затем скил `flycms-check`.
 7. **Упаковка** для маркетплейса — раздел «Упаковка» ниже.
+
+## Сборка вне SDK
+
+Папка плагина — отдельный Go-модуль: `go.mod` лежит в ней, в архив не входит.
+`replace` указывает на клон этого репозитория (путь у каждого свой).
+
+```text
+// go.mod в папке плагина acme.crm_sync
+module acme.crm_sync
+
+go 1.27
+
+require github.com/orgflycms/sdk v0.6.0
+
+replace github.com/orgflycms/sdk => ../sdk
+```
+
+```sh
+cd acme.crm_sync
+go build ./...
+go test -count=1 ./...
+go vet ./...
+```
+
+`go 1.27` здесь — версия, которую объявляет `sdk/go.mod`: компилятор не может
+быть старее, и `go mod tidy` не опустит её в плагине. Если установлен более
+старый Go, `go` подтянет toolchain 1.27 сам (`GOTOOLCHAIN=auto`) или попросит
+обновиться. Это **не разрешение** на API и синтаксис новее Go 1.22.
+Интерпретатор магазина Yaegi знает таблицу stdlib **Go 1.22**: `go build` и
+`go test` пропустят `slices.Collect`, `sync.WaitGroup.Go` и другие имена из
+1.23+, а запрещённые пакеты (`maps`, `iter`, `testing`…) видны только при
+загрузке в магазин. Сверяйтесь со списком «Что доступно плагину» в `README.md`,
+а не только с компилятором.
 
 ## Правила песочницы (кратко; полный список — README, «Что доступно плагину»)
 
@@ -126,31 +167,72 @@ go func() {
 
 ## Проверить у себя
 
-1. `go build ./...` в корне sdk — компиляция (не проверяет запреты песочницы).
-2. Чистую логику (разбор, подсчёт) проверяйте `go test` в отдельной папке или
-   файле `*_test.go` **вне архива** — `_test.go` в архив маркетплейса не
-   принимается.
+1. `go build ./...` и `go vet ./...` из папки плагина (со своим `go.mod` и
+   `replace` на SDK) — компиляция; запреты песочницы и API новее Go 1.22 они
+   не проверяют. Сборка из корня SDK (`go build ./...`) проверяет то же самое
+   и возможна, только если папка плагина лежит внутри `sdk/`.
+2. Чистую логику (разбор, подсчёт) и обработчики с фейковым `sdk.API`
+   проверяйте `go test`; `*_test.go` держите в рабочей папке, но **вне
+   архива** — в поставку тесты не входят.
 3. Реальная проверка — загрузка в магазин: папку в `/opt/flycms/plugins/`,
    «Перечитать» в разделе «Плагины». Ошибка загрузки (запрещённый пакет,
    нет метода, неверная группа прав) видна там же. Пройдите сценарий руками.
 4. Если плагин зовёт методы v0.4.0 (`RegisterDelivery`, `HandlePublic`,
-   `PublicURL`, `Catalog`, `OnOrder`) или v0.5.0 (`Mail`, `RegisterSettings`,
+   `PublicURL`, `Catalog`, `OnOrder`), v0.5.0 (`Mail`, `RegisterSettings`,
    `Setting`, `Log`, `Validate`, поля корзины `CustomerID`, `PaymentMethod`,
-   `DeliveryMethod`) — впишите **минимальную версию магазина** в `README.md`
-   плагина: на старом ядре он не загрузится.
+   `DeliveryMethod`) или v0.6.0 (`SetShipment`, `ErrNoShipment`, `BuyerError`,
+   `NewBuyerError`, право `mail:send` в `plugin.json`) — впишите **минимальную
+   версию магазина** в `README.md` плагина: на старом ядре он не загрузится.
+
+Тест без магазина — фейковый `sdk.API` со встроенным интерфейсом. Методы,
+которые плагин не зовёт, остаются `nil`: случайный вызов сразу упадёт, а не
+вернёт пустоту. Добавьте в фейк только то, что зовёт ваш `Init`:
+
+```go
+type fakeAPI struct {
+	sdk.API // остальные методы не реализованы — при вызове будет паника
+	settings map[string]string
+	onOrder  func(context.Context, *sdk.OrderEvent) error
+	shipped  []string
+}
+
+func (f *fakeAPI) Name() string { return "acme.crm_sync" }
+
+func (f *fakeAPI) Setting(_ context.Context, key string) (string, error) {
+	return f.settings[key], nil
+}
+
+func (f *fakeAPI) Log(string) {}
+
+func (f *fakeAPI) OnOrder(fn func(context.Context, *sdk.OrderEvent) error) {
+	f.onOrder = fn
+}
+
+func (f *fakeAPI) SetShipment(_ context.Context, _ int64, track string) error {
+	f.shipped = append(f.shipped, track)
+	return nil
+}
+```
 
 ## Упаковка (`.tar.gz` для маркетплейса)
 
 В архиве, **в корне, без подпапок**: `*.go` (без `_test.go`), `plugin.json`,
-`README.md`. До 1 МБ. Имя пакета = короткое имя плагина, есть `func Init(`.
+`README.md`. До 1 МБ. `go.mod`, `go.sum`, `*_test.go` и служебные файлы в
+архив не входят. Имя пакета = короткое имя плагина, есть `func Init(`.
 Версия — semver, больше прежней опубликованной. В `plugin.json` `name` равен
 полному имени, `version` — версии заявки.
 
 ```sh
 cd studio.promo
-tar -czf ../studio.promo-1.0.0.tar.gz *.go plugin.json README.md
-tar -tzf ../studio.promo-1.0.0.tar.gz   # только файлы, без каталогов и ./
+tar -czf ../studio.promo-1.0.0.tar.gz \
+  --exclude='*_test.go' --exclude='go.mod' --exclude='go.sum' \
+  *.go plugin.json README.md
+tar -tzf ../studio.promo-1.0.0.tar.gz   # только файлы, без каталогов, ./ и тестов
 ```
+
+Оболочка разворачивает `*.go` раньше, чем запускается `tar`, но `--exclude`
+всё равно отбрасывает совпавшие имена. После `tar -tzf` в списке не должно
+быть `_test.go`, `go.mod` и `go.sum`.
 
 В `README.md` плагина: что делает, что без ключа (если платный), к каким
 внешним сервисам ходит и зачем, минимальная версия магазина. Тексты

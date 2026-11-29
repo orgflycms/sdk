@@ -5,18 +5,18 @@
 Gemini CLI, Antigravity и другие, которые умеют скилы, — по правилам SDK:
 каркас плагина, права к базе, песочница, оплата, доставка, импорт каталога,
 страницы в админке и проверка перед установкой. Версия скилов идёт вместе с
-контрактом: сейчас они описывают **SDK v0.5.0** и ничего сверх `sdk.go`.
+контрактом: сейчас они описывают **SDK v0.6.0** и ничего сверх `sdk.go`.
 
 ## Какой скил когда
 
 | Скил | Когда использовать |
 |---|---|
-| [`flycms-plugin`](flycms-plugin/SKILL.md) | Любая доработка магазина плагином: имя, каркас по `example/`, `plugin.json` и группы доступа, песочница, `defer recover()` в горутинах, упаковка `.tar.gz`, проверка. Начните с него |
-| [`flycms-integration`](flycms-integration/SKILL.md) | Связь с внешней системой — CRM, 1С, склад, мессенджер: `OnOrder`, открытые адреса `/x/<плагин>/`, `Catalog()`, исходящие запросы и TLS (в том числе корень Минцифры) |
-| [`flycms-checkout`](flycms-checkout/SKILL.md) | Свой способ оплаты (`RegisterPayment`: `Start`, `Notify`, `Check`, `Validate`), счёт PDF (`api.PDF`), доставка (`RegisterDelivery`), скидки в корзине (`OnCart`) |
-| [`flycms-import`](flycms-import/SKILL.md) | Перенос и обновление каталога: файл для «Импорт CSV» (формат, ключи, деньги, остатки, картинки) или плагин с `api.Catalog()` |
-| [`flycms-admin`](flycms-admin/SKILL.md) | Своя страница или отчёт в админке: `Menu`/`Handle`/`Page`, строгий CSP без скриптов и стилей, `RegisterSettings`/`Setting`, `Log`, `Mail` |
-| [`flycms-check`](flycms-check/SKILL.md) | Проверка плагина перед установкой и публикацией: белый список stdlib, права, горутины, CSP, SQL, секреты, архив ≤ 1 МБ |
+| [`flycms-plugin`](flycms-plugin/SKILL.md) | Любая доработка магазина плагином: имя, каркас по `example/`, `plugin.json` и группы доступа (включая `mail:send`), песочница, `defer recover()` в горутинах, упаковка `.tar.gz`, проверка. Начните с него |
+| [`flycms-integration`](flycms-integration/SKILL.md) | Связь с внешней системой — CRM, 1С, склад, мессенджер: `OnOrder`, `SetShipment`, открытые адреса `/x/<плагин>/`, `Catalog()`, исходящие запросы и TLS (корень Минцифры встроен в ядро с v0.6.0) |
+| [`flycms-checkout`](flycms-checkout/SKILL.md) | Свой способ оплаты (`RegisterPayment`: `Start`, `Notify`, `Check`, `Validate`), счёт PDF (`api.PDF`), доставка (`RegisterDelivery`, `NewBuyerError`, `SetShipment`), скидки в корзине (`OnCart`) |
+| [`flycms-import`](flycms-import/SKILL.md) | Перенос и обновление каталога: файл для «Импорт CSV» (формат, ключи, деньги, типы цен, остатки, картинки) или плагин с `api.Catalog()` |
+| [`flycms-admin`](flycms-admin/SKILL.md) | Своя страница или отчёт в админке: `Menu`/`Handle`/`Page`, строгий CSP без скриптов и стилей, `RegisterSettings`/`Setting`, `Log`, `Mail` (с правом `mail:send`) |
+| [`flycms-check`](flycms-check/SKILL.md) | Проверка плагина перед установкой и публикацией: белый список stdlib, права (включая `mail:send`), горутины, CSP, SQL, секреты, архив ≤ 1 МБ |
 
 Скилы ссылаются друг на друга: задача «выгружать заказы в CRM» — `flycms-plugin`
 → `flycms-integration` → `flycms-check`.
@@ -65,7 +65,7 @@ Cursor, Antigravity) в проекте магазина — он постави�
 3. Скопируй эти шесть папок целиком в каталог скилов, который читает ЭТОТ ассистент: Claude Code — .claude/skills/ в проекте (или ~/.claude/skills/); Codex — .agents/skills/ в проекте (или ~/.codex/skills/); Gemini CLI и Antigravity — .agents/skills/ в проекте (или ~/.gemini/skills/); Cursor — .agents/skills/ в проекте. Если такой папки нет — создай. Если скил с таким именем уже есть — не перезаписывай молча, покажи отличия и спроси.
 4. Ничего не удаляй и не переименовывай. Папку со скачанным репозиторием не трогай.
 5. Проверь, что у каждой скопированной папки есть SKILL.md с полями name и description, и покажи список установленных скилов и путь, куда они поставлены.
-6. Скилы описывают плагины flycms по SDK v0.5.0; контракт — sdk.go в том же репозитории. Если чего-то нет в sdk.go, этого нет — не придумывай методов.
+6. Скилы описывают плагины flycms по SDK v0.6.0; контракт — sdk.go в том же репозитории. Если чего-то нет в sdk.go, этого нет — не придумывай методов.
 Когда закончишь, напиши: «Скилы flycms установлены» и перечисли их.
 ```
 
