@@ -138,7 +138,7 @@ type API interface {
 	Catalog() Catalog
 
 	// OnOrder подписывает плагин на события заказов: создан, сменился
-	// статус, оплачен полностью. Ядро доставляет каждое событие хотя бы раз
+	// статус, оплачен полностью, изменён состав или суммы. Ядро доставляет каждое событие хотя бы раз
 	// и по порядку номеров: ошибка, паника или 15 с без ответа — повтор
 	// того же события позже (через минуту, потом реже, до трёх суток).
 	// Повтор приходит с тем же OrderEvent.ID — обработчик должен быть
@@ -635,13 +635,14 @@ type CatalogOffer struct {
 const (
 	OrderCreated = "created" // заказ оформлен
 	OrderStatus  = "status"  // сменился статус: Status, PrevStatus
-	OrderPaid    = "paid"    // оплачен полностью; у заказа на 0 ₽ не бывает
+	OrderPaid    = "paid"    // оплачен полностью; у заказа на 0 ₽ не бывает; может прийти повторно после правки и доплаты
+	OrderChanged = "changed" // владелец изменил состав или суммы заказа (с v0.6.0)
 )
 
 // OrderEvent — событие заказа для OnOrder.
 type OrderEvent struct {
 	ID         int64     // номер события: растёт; повтор приходит с тем же
-	Kind       string    // OrderCreated, OrderStatus или OrderPaid
+	Kind       string    // OrderCreated, OrderStatus, OrderPaid или OrderChanged
 	Status     string    // статус после события: new, paid, done, cancelled или свой код магазина
 	PrevStatus string    // у OrderStatus — прежний; иначе пусто
 	At         time.Time // когда случилось, в поясе дат админки
