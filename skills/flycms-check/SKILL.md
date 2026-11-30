@@ -22,7 +22,8 @@ description: Проверить плагин для магазина на flycms
 - [ ] `plugin.json` — объект JSON: `name` равен имени папки, `title`,
       `description`, `version` (semver), `access` — только известные группы без
       повторов: `catalog:read`, `orders:read`, `customers:read`,
-      `catalog:write`, `mail:send`. `postgres` — число, если SQL требует новый Postgres.
+      `catalog:write`, `mail:send`. `source` (если есть) — абсолютный `https://`
+      без логина и пароля, до 300 символов. `postgres` — число, если SQL требует новый Postgres.
 - [ ] **Группы минимальны**: каждая объявленная реально нужна (`OnOrder` и
       `SetShipment` → `orders:read`, `Catalog()` → `catalog:write`, `Mail()` →
       `mail:send`, SQL-чтение каталога → `catalog:read`, покупатели →
