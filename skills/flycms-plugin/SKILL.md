@@ -35,11 +35,13 @@ description: Написать плагин для магазина на flycms (
    и страница) и `plugin.json`. Вне дерева SDK плагин — свой Go-модуль:
    `go.mod` с `require` и `replace` на SDK — см. «Сборка вне SDK».
 4. **`plugin.json`** — `name` (полное), `title`, `description`, `version`
-   (semver, `1.0.0`), необязательные `access` и `postgres`:
+   (semver, `1.0.0`), необязательные `access`, `source` (`https://` ссылка на
+   открытые исходники, без логина и пароля, до 300 символов) и `postgres`:
 
    ```json
    { "name": "studio.crm", "title": "Выгрузка в CRM", "description": "…",
-     "version": "1.0.0", "access": ["orders:read"] }
+     "version": "1.0.0", "access": ["orders:read"],
+     "source": "https://github.com/studio/crm" }
    ```
 
    Группы `access` — закрытый набор: `catalog:read`, `orders:read`,
