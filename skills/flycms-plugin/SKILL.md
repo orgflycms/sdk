@@ -1,6 +1,6 @@
 ---
 name: flycms-plugin
-description: Написать плагин для магазина на flycms (Go, SDK v0.6.0) по описанию задачи — каркас по sdk/example, plugin.json и группы доступа (включая mail:send), правила песочницы, горутины с recover, упаковка .tar.gz, проверка (в том числе на тестовом магазине через MCP — upload_plugin, plugin_errors, plugin_request). Использовать, когда просят «доработать магазин flycms», «сделать плагин», «добавить в админку/корзину/заказы что-то своё».
+description: Написать плагин для магазина на flycms (Go, SDK v0.7.0) по описанию задачи — каркас по sdk/example, plugin.json и группы доступа (включая mail:send), правила песочницы, горутины с recover, инструменты для ИИ-агента владельца (RegisterTool, mcp:tools), упаковка .tar.gz, проверка (в том числе на тестовом магазине через MCP — upload_plugin, plugin_errors, plugin_request). Использовать, когда просят «доработать магазин flycms», «сделать плагин», «добавить в админку/корзину/заказы что-то своё».
 ---
 
 # flycms-plugin — написать плагин
@@ -68,6 +68,7 @@ description: Написать плагин для магазина на flycms (
    | письмо на любой адрес (нужен `mail:send`) | `Mail` → `flycms-admin` |
    | строка в журнал плагина | `Log` |
    | платный плагин, проверка ключа | `License()` |
+   | инструмент для ИИ-агента владельца (MCP) | `RegisterTool` (нужен `mcp:tools`, магазин v0.7.0) — раздел «Инструменты для ИИ-агента» ниже |
 
    Деньги — только `int64` копейки, для показа `api.Money(kopecks)`.
 6. **Проверка** — раздел «Проверить» ниже, затем скил `flycms-check`.
@@ -185,8 +186,10 @@ go func() {
    `PublicURL`, `Catalog`, `OnOrder`), v0.5.0 (`Mail`, `RegisterSettings`,
    `Setting`, `Log`, `Validate`, поля корзины `CustomerID`, `PaymentMethod`,
    `DeliveryMethod`) или v0.6.0 (`SetShipment`, `ErrNoShipment`, `BuyerError`,
-   `NewBuyerError`, право `mail:send` в `plugin.json`) — впишите **минимальную
-   версию магазина** в `README.md` плагина: на старом ядре он не загрузится.
+   `NewBuyerError`, право `mail:send` в `plugin.json`) или v0.7.0 (`Debug`,
+   `RegisterDebugPanel`, `debug:read`, `RegisterTool`, `sdk.Tool`, `mcp:tools`)
+   — впишите **минимальную версию магазина** в `README.md`
+   плагина: на старом ядре он не загрузится.
 
 Тест без магазина — фейковый `sdk.API` со встроенным интерфейсом. Методы,
 которые плагин не зовёт, остаются `nil`: случайный вызов сразу упадёт, а не
@@ -218,6 +221,32 @@ func (f *fakeAPI) SetShipment(_ context.Context, _ int64, track string) error {
 }
 ```
 
+## Инструменты для ИИ-агента
+
+Плагин может дать агенту владельца (MCP магазина) свои инструменты —
+`api.RegisterTool(sdk.Tool{…})` в `Init`, группа `mcp:tools` в
+`plugin.json` (без неё плагин не загрузится и заявку не примут). Образец —
+`flycms.promo/tools.go` в движке и раздел «Инструменты для ИИ-агента» в
+`sdk/README.md`.
+
+- `Name` — `[a-z][a-z0-9_]{0,31}`; агент видит `<пространство>-<имя>-<Name>`
+  (`acme.crm_sync` + `push_order` → `acme-crm_sync-push_order`).
+- `Title` до 60 знаков, `Description` до 1000, как и все ключи и строковые
+  значения схемы: только что делает инструмент и что значат поля, без
+  указаний модели, ссылок, `<` и `>`.
+- `Input`/`Output` — JSON Schema объекта строкой (до 8 КиБ), `properties` —
+  объект, свойство `plan` (в любом регистре) занято ядром; аргументы
+  `Handler` разбирает сам (`json.Unmarshal`).
+- `ReadOnly: true` — агент зовёт сразу; без него — план и повтор с `plan`;
+  `Destructive: true` — ещё и кнопка владельца.
+- `Handler(ctx, args json.RawMessage) (any, error)` — ответ JSON-объектом
+  (структура или `map`) до 64 КиБ, срок 8 с; изменяющий — готов к повтору.
+- Плагин видит покупателей (`orders:read`, `customers:read`, оплата или
+  доставка) — агенту нужен `customers:read`; секреты в ответ не кладите.
+
+Тест без магазина — тот же фейк `sdk.API`: запомните `sdk.Tool` в
+`RegisterTool` и вызовите `Handler` с аргументами JSON.
+
 ## Тестовый магазин через MCP
 
 Если пользователь подключил вас к MCP своего **тестового** магазина
@@ -248,11 +277,12 @@ func (f *fakeAPI) SetShipment(_ context.Context, _ int64, track string) error {
 | паники, 5xx, ошибки `OnOrder`, оплаты и доставки | `plugin_errors` | — |
 | перечитать после ручной правки папки | `reload_plugins` | нет |
 | дошла ли запись каталога или событие | `get_product`, `get_order`, `list_plugins` (курсор `order_events`) | — |
+| свои инструменты агента (`RegisterTool`) | `set_plugin_access` `{"mcp:tools": true}`, затем `tools/list` доступа с правом `plugins:tools` и вызов `<пространство>-<имя>-<инструмент>`; ошибки — `plugin_errors`, вид `tool` | да (право), необратимые — ещё на вызов |
 
 Тексты ошибок (`plugin_errors`) и тело ответа `plugin_request` приходят
 только с правом `customers:read` — на тестовом магазине без настоящих
 покупателей попросите пользователя выдать его тому же доступу. Без него
-видны вид ошибки (`load`, `db`, `panic`, `http`, `call`, `order`), место,
+видны вид ошибки (`load`, `db`, `panic`, `http`, `call`, `order`, `tool`), место,
 время, счётчик и статус ответа. Ошибки хранятся в памяти магазина до его
 перезапуска. Тестовый заказ MCP не создаёт — его оформляют на витрине.
 
