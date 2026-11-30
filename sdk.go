@@ -206,6 +206,104 @@ type API interface {
 	// короче ctx). Появился в v0.6.0: на старом магазине плагин, который его
 	// зовёт, не загрузится.
 	SetShipment(ctx context.Context, orderID int64, track string) error
+
+	// Debug — режим отладки магазина для плагина-профилировщика: включить и
+	// выключить, прочитать историю последних запросов (время, SQL без
+	// значений, рендер, плагины, память). Нужна группа debug:read в
+	// plugin.json и согласие владельца (выключено, пока он не включил на
+	// странице плагина); без них каждый метод возвращает ошибку. Сам режим
+	// выключен по умолчанию, сам гаснет через час и недоступен на демо-стенде.
+	// Появился в v0.7.0: на старом магазине плагин, который его зовёт, не
+	// загрузится.
+	Debug() Debug
+
+	// RegisterDebugPanel ставит панель отладки: разметка, которую ядро
+	// вставляет перед </body> страниц админки и витрины, но только в ответ
+	// владельцу с сессией админки, только в HTML-ответы и только пока режим
+	// включён. Покупателю, партнёру и гостю не отдаётся ничего. fn зовётся на
+	// каждый такой ответ не дольше секунды; результат — до 16 КиБ. Ядро
+	// оставляет в нём только структурные теги и безопасные атрибуты: без
+	// форм, скриптов, стилей, iframe, ссылок, картинок и on* (строгая
+	// политика CSP к тому же не исполнит скрипт). Стили ядро подключает
+	// само (классы dbg-*). Нужна группа debug:read. Зовётся в Init один раз.
+	// Появился в v0.7.0.
+	RegisterDebugPanel(fn func(ctx context.Context, req DebugRequest, st DebugSettings) template.HTML)
+}
+
+// Debug — управление режимом отладки и история запросов. История лежит в
+// памяти магазина и пропадает при его перезапуске; значений параметров SQL,
+// кук, заголовков, тел запросов и строки запроса (?…) в ней нет, а сегменты
+// пути, похожие на почту, телефон или токен, заменены на «?».
+type Debug interface {
+	// Settings — режим сейчас. Просроченный режим к этому моменту уже выключен.
+	Settings(ctx context.Context) (DebugSettings, error)
+	// SetSettings включает или выключает режим и задаёт, сколько запросов
+	// хранить (10…1000) и какую долю измерять (1…100 %); 0 оставляет прежнее
+	// значение, число вне пределов — ближайший предел. Включение даёт
+	// ещё час. На демо-стенде режим включить нельзя — Enabled останется false.
+	SetSettings(ctx context.Context, enabled bool, keep, samplePercent int) (DebugSettings, error)
+	// History — запросы от новых к старым; pathContains — подстрока пути
+	// (пусто — все), limit ≤ 0 — все хранимые.
+	History(ctx context.Context, pathContains string, limit int) ([]DebugRequest, error)
+	// Clear стирает историю.
+	Clear(ctx context.Context) error
+}
+
+// DebugSettings — режим отладки.
+type DebugSettings struct {
+	Enabled bool
+	Keep    int       // сколько запросов хранить: 10…1000, по умолчанию 200
+	Sample  int       // какую долю измерять, %: 1…100
+	Until   time.Time // когда режим выключится сам; ноль — выключен
+	Stored  int       // сколько запросов в истории сейчас
+}
+
+// DebugQuery — запрос в базу: текст без значений (строки и числа в тексте
+// заменены на «?», пробелы свёрнуты, до 500 знаков) и время.
+type DebugQuery struct {
+	SQL      string
+	Duration time.Duration
+}
+
+// DebugPlugin — вызовы одного обработчика плагина за запрос. Kind: "page"
+// (страница под /admin/x/), "public" (открытый адрес /x/), "cart"
+// (перехватчик корзины), "handler" (оплата и доставка), "sql" (запросы
+// плагина в базу).
+type DebugPlugin struct {
+	Plugin   string
+	Kind     string
+	Name     string // обработчик оплаты или доставки: «flycms.tbank/card»; иначе пусто
+	Calls    int
+	Duration time.Duration
+}
+
+// DebugPool — соединения пула базы ядра на конец запроса.
+type DebugPool struct{ Open, InUse, Idle, Waiting int }
+
+// DebugRequest — один запрос магазина.
+type DebugRequest struct {
+	Time   time.Time
+	Method string
+	Path   string // без строки запроса; почта, телефоны и токены — «?»
+	Route  string // шаблон маршрута: «GET /p/{slug}»
+	Status int
+	Bytes  int64         // размер ответа
+	Total  time.Duration // от входа до конца ответа
+	Render time.Duration // выполнение шаблона
+
+	SQLCount int
+	SQLTotal time.Duration
+	Slowest  time.Duration
+	TopSQL   []DebugQuery // до 5 самых долгих, от долгого
+
+	Plugins []DebugPlugin
+
+	Alloc      uint64 // выделено памяти за запрос, байт: приближённо, в счёт идут и параллельные запросы
+	HeapInUse  uint64 // занято кучей на конец запроса, байт
+	Goroutines int
+	Pool       DebugPool
+
+	Owner bool // запрос пришёл от владельца с сессией админки
 }
 
 // ErrNoShipment — SetShipment: у заказа нет отгрузки с обработчиком этого
