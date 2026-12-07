@@ -12,7 +12,7 @@ Gemini CLI, Antigravity и другие, которые умеют скилы, �
 | Скил | Когда использовать |
 |---|---|
 | [`flycms-plugin`](flycms-plugin/SKILL.md) | Любая доработка магазина плагином: имя, каркас по `example/`, `plugin.json` и группы доступа (включая `mail:send`), песочница, `defer recover()` в горутинах, инструменты для ИИ-агента владельца (`RegisterTool`, `mcp:tools`), упаковка `.tar.gz`, проверка. Начните с него |
-| [`flycms-integration`](flycms-integration/SKILL.md) | Связь с внешней системой — CRM, 1С, склад, мессенджер: `OnOrder`, `SetShipment`, открытые адреса `/x/<плагин>/`, `Catalog()`, исходящие запросы и TLS (корень Минцифры встроен в ядро с v0.6.0) |
+| [`flycms-integration`](flycms-integration/SKILL.md) | Связь с внешней системой — CRM, 1С, склад, мессенджер: `OnOrder`, `SetShipment`, открытые адреса `/x/<плагин>/`, `Catalog()`, исходящие запросы и TLS (корень удостоверяющего центра встроен в ядро с v0.6.0) |
 | [`flycms-checkout`](flycms-checkout/SKILL.md) | Свой способ оплаты (`RegisterPayment`: `Start`, `Notify`, `Check`, `Validate`), счёт PDF (`api.PDF`), доставка (`RegisterDelivery`, `NewBuyerError`, `SetShipment`), скидки в корзине (`OnCart`) |
 | [`flycms-import`](flycms-import/SKILL.md) | Перенос и обновление каталога: файл для «Импорт CSV» (формат, ключи, деньги, типы цен, остатки, картинки) или плагин с `api.Catalog()` |
 | [`flycms-admin`](flycms-admin/SKILL.md) | Своя страница или отчёт в админке: `Menu`/`Handle`/`Page`, строгий CSP без скриптов и стилей, `RegisterSettings`/`Setting`, `Log`, `Mail` (с правом `mail:send`) |
@@ -90,7 +90,7 @@ Cursor, Antigravity) в проекте магазина — он постави�
 Когда закончишь, напиши: «Скилы flycms установлены» и перечисли их.
 ```
 
-Промпт на сайте — тот же: <https://flycms.ru/docs#skills>.
+Промпт на сайте — тот же: <https://flycms.com/docs#skills>.
 
 ## Обновление
 

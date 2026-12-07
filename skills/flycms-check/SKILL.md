@@ -153,7 +153,7 @@ rg -n '^\s*(\w+ )?"[^"]+"$|^import "' --glob '*.go' \
       `ConstantTimeCompare`); тело ограничено; `ctx.Done()` в длинных циклах.
 - [ ] Подпись `Notify` оплаты проверяется; `Amount` — в копейках.
 - [ ] Исходящие запросы: `Timeout`/`ctx`, не `http.DefaultClient`, не
-      `InsecureSkipVerify` (с v0.6.0 корень НУЦ Минцифры встроен в HTTP-клиент
+      `InsecureSkipVerify` (с v0.6.0 корень удостоверяющего центра встроен в HTTP-клиент
       ядра, пока не задан свой `RootCAs`; свой корень — `x509.NewCertPool`).
 - [ ] Доставка и заказы (v0.6.0): `sdk.NewBuyerError` только для отказов,
       предназначенных покупателю (без URL/ключей/кодов API); `api.SetShipment`
